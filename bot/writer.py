@@ -294,6 +294,16 @@ class JournalWriter:
         if offset is None:
             return False
 
+        lines[start:end] = self._amortized_lines(
+            hdate, hdesc, hcomment, amount, months, cat, offset)
+        self.path.write_text("".join(lines))
+        return True
+
+    def _amortized_lines(self, hdate: str, hdesc: str, hcomment: Optional[str],
+                         amount: float, months: float, cat: str, offset: str) -> list[str]:
+        """A prepaid entry for the whole amount, then one expense per month."""
+        entries = math.ceil(months)
+        per = round(amount / months, 2)
         prepaid = "assets:prepaid:" + cat.split(":", 1)[1]
         orig = f"  ; {hcomment}" if hcomment else ""
         out = [
@@ -310,10 +320,7 @@ class JournalWriter:
             out.append(f"{ddate} {hdesc}  ; amortize {i}/{month_label}\n")
             out.append(f"    {cat:<40}{self.currency} {amt:.2f}\n")
             out.append(f"    {prepaid}\n")
-
-        lines[start:end] = out
-        self.path.write_text("".join(lines))
-        return True
+        return out
 
     @staticmethod
     def _add_months(y: int, m: int, d: int, delta: int) -> str:
@@ -329,6 +336,14 @@ class JournalWriter:
         is_income = tx.get("type") == "income"
         original = tx.get("original_description") or tx["description"]
         orig_comment = f"  ; orig: {original}" if original != tx["description"] else ""
+
+        months = tx.get("amortize_months")
+        if months and not is_income and tx["amount"] > 0:
+            hcomment = f"orig: {original}" if orig_comment else None
+            return "".join(self._amortized_lines(
+                tx["date"], tx["description"], hcomment, tx["amount"], float(months),
+                account or "expenses:unknown", offset_account,
+            ))
 
         if is_income:
             income_account = account or "income:unknown"

@@ -118,6 +118,17 @@ def _leaf_and_parent_terms(account: str) -> tuple[list[str], list[str]]:
     return leaf, parents
 
 
+def is_placeholder(account: Optional[str]) -> bool:
+    """True for the stand-in accounts the writer uses when nothing was chosen.
+
+    expenses:unknown and income:unknown mean "not categorised yet". They must
+    never be suggested, learned from, or saved as a merchant rule: once one
+    landed in the journal it was being offered back as a real category, and
+    confirming it made the mistake permanent.
+    """
+    return bool(account) and account.rsplit(":", 1)[-1].lower() == "unknown"
+
+
 class LocalCategoriser:
     """Suggests an account using only evidence from this ledger.
 
@@ -128,7 +139,7 @@ class LocalCategoriser:
                  labels: Optional[dict[str, str]] = None):
         self.history: dict[str, Counter] = defaultdict(Counter)
         self.token_index: dict[str, Counter] = defaultdict(Counter)
-        self.accounts: list[str] = list(accounts or [])
+        self.accounts: list[str] = [a for a in (accounts or []) if not is_placeholder(a)]
         # label -> account, e.g. {"Transport": "expenses:transportation"} from
         # budgets.json. The user wrote these names for their own accounts, so
         # they are the best synonyms available — and they come from a file, not
@@ -164,6 +175,8 @@ class LocalCategoriser:
                 continue
             if not (account.startswith("expenses") or account.startswith("income")):
                 continue
+            if is_placeholder(account):
+                continue
             key = normalise(payee)
             if not key:
                 continue
@@ -194,7 +207,7 @@ class LocalCategoriser:
         want = "income" if is_income else "expenses"
 
         def allowed(acct: str) -> bool:
-            return acct.startswith(want)
+            return acct.startswith(want) and not is_placeholder(acct)
 
         key = normalise(description)
         if not key:

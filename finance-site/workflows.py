@@ -18,7 +18,7 @@ from bot.balances import account_balances, account_total
 from bot.categoriser import Categoriser
 from bot.config import journal_dir, load_config, merchant_map_path, state_path
 from bot.git_ops import GitOps
-from bot.local_categoriser import LocalCategoriser
+from bot.local_categoriser import LocalCategoriser, is_placeholder
 from bot.merchant_map import MerchantMap
 from bot.parser import get_parser
 from bot.parser.ai_parser import AIParser
@@ -203,6 +203,7 @@ def _review_view(wizard: dict) -> dict:
             "type": tx.get("type", "expense"),
             "ai_suggestion": tx.get("ai_suggestion"),
             "ai_confidence": tx.get("ai_confidence", 0.0),
+            "amortize_months": tx.get("amortize_months"),
         },
         "ai_error": wizard.get("ai_error"),
     }
@@ -231,8 +232,12 @@ def start_categorisation(
             wizard["offset_account"] = new_offset
 
         new_txns = wizard.pop("raw_transactions")
-        accounts = writer.get_accounts()
-        examples = writer.get_recent_examples()
+        # The AI is shown only real categories: offered expenses:unknown in the
+        # list, or as an example of what the user files things under, it
+        # happily picks it.
+        accounts = [a for a in writer.get_accounts() if not is_placeholder(a)]
+        examples = [e for e in writer.get_recent_examples(30)
+                    if not is_placeholder(e["account"])][-10:]
         local = _local_categoriser(accounts)
 
         # Work out every suggestion we can without the network first, then ask
@@ -244,6 +249,8 @@ def start_categorisation(
         needs_ai: list[int] = []
         for tx in new_txns:
             known_account = merchant_map.lookup(tx["description"])
+            if is_placeholder(known_account):
+                known_account = None  # an old rule saved before this was blocked
             if known_account and abs(tx.get("amount", 0)) < 6:
                 wizard["auto_categorized"].append(
                     {**tx, "account": known_account, "status": "auto"}
@@ -274,7 +281,7 @@ def start_categorisation(
             answers = categoriser.suggest_many(batch, currency, accounts, examples)
             for slot, idx in enumerate(needs_ai):
                 answer = answers.get(slot)
-                if not answer:
+                if not answer or is_placeholder(answer[0]):
                     continue
                 account, confidence = answer
                 # Keep the local guess unless the AI is more certain: local
@@ -311,12 +318,13 @@ def tx_action(wizard_id: str, action: str, payload: dict) -> dict:
 
         if action == "confirm":
             suggested = tx.get("ai_suggestion")
-            account = suggested or "expenses:unknown"
+            fallback = "income:unknown" if tx.get("type") == "income" else "expenses:unknown"
+            account = suggested or fallback
             # Only remember a real choice. Confirming a row that had no
             # suggestion used to write a permanent rule sending that merchant
             # to expenses:unknown, so the mistake repeated on every later
             # import and got harder to notice each time.
-            if suggested:
+            if suggested and not is_placeholder(suggested):
                 merchant_map.save(tx["description"], account)
             wizard["confirmed"].append({**tx, "account": account, "status": "confirmed"})
             wizard["current_idx"] += 1
@@ -327,7 +335,8 @@ def tx_action(wizard_id: str, action: str, payload: dict) -> dict:
                 return {"step": "error", "message": "Account can't be empty."}
             tx["account"] = account
             tx["ai_suggestion"] = account
-            merchant_map.save(tx["description"], account)
+            if not is_placeholder(account):
+                merchant_map.save(tx["description"], account)
 
         elif action == "name":
             new_name = (payload.get("description") or "").strip()
@@ -394,6 +403,21 @@ def tx_action(wizard_id: str, action: str, payload: dict) -> dict:
             tx["original_amount"] = original
             tx["amount"] = my_share
 
+        elif action == "amortize":
+            # The import screen has always offered this, but nothing here
+            # handled it, so every press came back "Unknown action." The row
+            # stays on screen marked "split over N months"; confirming it then
+            # writes a prepaid entry plus one expense per month.
+            if tx.get("type") == "income":
+                return {"step": "error", "message": "Only expenses can be split over months."}
+            try:
+                months = float(str(payload.get("months", "")).strip())
+                if not (math.isfinite(months) and 2 <= months <= 60):
+                    raise ValueError
+            except (TypeError, ValueError):
+                return {"step": "error", "message": "Months must be a number from 2 to 60."}
+            tx["amortize_months"] = months
+
         elif action == "skip":
             wizard["todo"].append({**tx, "account": None, "status": "todo"})
             wizard["current_idx"] += 1
@@ -429,7 +453,7 @@ def _finish_locked(wizard: dict) -> dict:
 
     account_totals: dict[str, float] = {}
     for tx in all_txns:
-        acc = tx.get("account", "expenses:unknown")
+        acc = tx.get("account") or "expenses:unknown"
         account_totals[acc] = account_totals.get(acc, 0.0) + tx["amount"]
 
     summary = {
