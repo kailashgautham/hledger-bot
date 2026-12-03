@@ -10,7 +10,7 @@ import pdfplumber  # type: ignore
 
 from ..categoriser import _resolve_gemini_model, _resolve_groq_model
 from ..state import match_card_name
-from .base import BaseParser, Transaction
+from .base import BaseParser, Transaction, is_pending_transit_hold
 
 logger = logging.getLogger(__name__)
 
@@ -230,14 +230,17 @@ Rules:
                 tx_type = str(item.get("type", "expense")).lower()
                 if tx_type not in ("expense", "income"):
                     tx_type = "expense"
-                transactions.append(Transaction(
+                tx = Transaction(
                     date=item["date"],
                     description=str(item["description"]).strip(),
                     amount=round(amount, 2),
                     type=tx_type,
-                ))
+                )
             except (KeyError, ValueError, TypeError):
                 continue
+            if is_pending_transit_hold(tx):
+                continue
+            transactions.append(tx)
 
         return transactions
 
