@@ -2842,8 +2842,8 @@ function renderFinish(s) {
       <button class="btn ${more ? 'ghost' : 'primary'} full" data-close="1">Close</button>
     </div>`;
   wireNextFile();
-  const saved = (s.auto_count || 0) + (s.confirmed_count || 0);
-  if (saved) toast(`${saved} transaction${saved === 1 ? '' : 's'} saved`);
+  // No "N transactions saved" pop-up here: this screen already says so, and the
+  // pop-up sat on top of the commit box, hiding it for its first few seconds.
   load().catch(() => {});
 }
 
