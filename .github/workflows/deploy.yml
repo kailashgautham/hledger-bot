@@ -23,10 +23,16 @@ jobs:
     if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     steps:
+      # An OAuth client, not an auth key: auth keys expire after 90 days at
+      # most, which silently broke every deploy from November on. The client
+      # mints a short-lived ephemeral node per run, tagged tag:ci, which the
+      # tailnet policy must allow to reach the host on port 22.
       - name: Connect to Tailscale
         uses: tailscale/github-action@v4
         with:
-          authkey: ${{ secrets.TAILSCALE_AUTH_KEY }}
+          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
+          tags: tag:ci
           ping: ${{ secrets.HOST_IP }}
 
       - name: Deploy over SSH
