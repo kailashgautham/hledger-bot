@@ -1,8 +1,8 @@
 name: Deploy
 
-# After CI passes on main, put that exact commit on the host. The runner lives
-# on the host itself, so this just runs deploy.sh there: no tailnet, no SSH
-# key, no secrets. A commit whose tests fail is never deployed.
+# After CI passes on main, put that exact commit on the host: join the
+# tailnet, SSH in, and run deploy.sh. A commit whose tests fail is never
+# deployed.
 on:
   workflow_run:
     workflows: [CI]
@@ -21,10 +21,24 @@ concurrency:
 jobs:
   deploy:
     if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
-    runs-on: [self-hosted, linux]
+    runs-on: ubuntu-latest
     steps:
-      - name: Deploy
+      - name: Connect to Tailscale
+        uses: tailscale/github-action@v4
+        with:
+          authkey: ${{ secrets.TAILSCALE_AUTH_KEY }}
+          ping: ${{ secrets.HOST_IP }}
+
+      - name: Deploy over SSH
         env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          HOST_IP: ${{ secrets.HOST_IP }}
           # The commit CI tested; on a manual run, the commit it was started from.
           COMMIT: ${{ github.event.workflow_run.head_sha || github.sha }}
-        run: bash "$HOME/hledger-bot/deploy.sh" "$COMMIT"
+        run: |
+          mkdir -p ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=accept-new \
+            -o IdentitiesOnly=yes kailashgautham@$HOST_IP \
+            "bash ~/hledger-bot/deploy.sh $COMMIT"

@@ -2,11 +2,6 @@ name: CI
 
 # The tests, on every push and pull request. Deploy (deploy.yml) waits for
 # this to pass on main before it touches the homelab.
-#
-# Runs on the self-hosted runner on the homelab, not GitHub's machines. The
-# tests run inside a throwaway python:3.11 container (the same Python as both
-# Dockerfiles), so nothing is installed on the host and nothing is left in the
-# runner's workspace.
 on:
   push:
   pull_request:
@@ -17,29 +12,29 @@ permissions:
 
 jobs:
   test:
-    # This repo is public, and a pull request from a fork would otherwise run
-    # its own code on the homelab. Only branches of this repo get the runner.
-    if: >-
-      github.event_name != 'pull_request' ||
-      github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: [self-hosted, linux]
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
+      # The same Python as both Dockerfiles.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            finance-site/requirements.txt
+
+      - run: pip install -r requirements.txt -r finance-site/requirements.txt
+
+      # A syntax error anywhere fails here, before it reaches the bot.
+      - name: Compile everything
+        run: python -m compileall -q bot finance-site
+
+      # Each test file is a plain script that exits non-zero on any failure.
       - name: Tests
         run: |
-          docker run --rm \
-            -v "$PWD":/src:ro \
-            -v hledger-ci-pip:/root/.cache/pip \
-            python:3.11-slim \
-            sh -ec '
-              cp -r /src /tmp/w && cd /tmp/w
-              pip install -q -r requirements.txt -r finance-site/requirements.txt
-              # A syntax error anywhere fails here, before it reaches the bot.
-              python -m compileall -q bot finance-site
-              # Each test file is a plain script that exits non-zero on any failure.
-              for t in finance-site/test_*.py; do
-                echo "== $t"
-                python "$t"
-              done
-            '
+          for t in finance-site/test_*.py; do
+            echo "== $t"
+            python "$t"
+          done
