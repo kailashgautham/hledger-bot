@@ -67,7 +67,8 @@
   label { display: block; font-size: 12px; font-weight: 600; color: var(--secondary); margin: 16px 0 6px; }
   input {
     width: 100%; height: 46px; padding: 0 14px;
-    font-size: 15px; color: var(--text);
+    /* 16px: anything smaller makes iOS Safari zoom the page in on focus. */
+    font-size: 16px; color: var(--text);
     background: var(--input-fill); border: 1px solid var(--glass-border); border-radius: var(--r-md);
     outline: none; transition: border-color .2s var(--ease), box-shadow .2s var(--ease);
   }
